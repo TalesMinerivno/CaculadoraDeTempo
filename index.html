@@ -13,11 +13,35 @@ $('file').onchange=async e=>{try{rows=parse(await unzip(await e.target.files[0].
 function wrap(ctx,t,w){let words=String(t||'').replace(/\s+/g,' ').split(' '),a=[],l='';for(let x of words){let q=l?l+' '+x:x;if(ctx.measureText(q).width>w&&l){a.push(l);l=x}else l=q}if(l)a.push(l);return a}function rr(ctx,x,y,w,h,r,fill){ctx.beginPath();ctx.roundRect(x,y,w,h,r);ctx.fillStyle=fill;ctx.fill()}
 function normalizeText(v){return String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().replace(/[^A-Z0-9]+/g,' ').replace(/\s+/g,' ').trim()}
 function generatorInfo(r){
-  const t=normalizeText((r.SERVICO_EXEC||'')+' '+(r.OBS_SOLIC||''));
-  const generator=/(^| )(GERADOR(?:ES)?|GRUPO GERADOR|GRUPOS GERADORES|GMG(?:S)?|MOTO GERADOR(?:ES)?|SUBESTACAO MOVEL|ESTACAO MOVEL)( |$)/.test(t);
-  const negative=/(^| )(SEM CONDICAO|SEM CONDICOES|NAO SENDO POSSIVEL|NAO E POSSIVEL|IMPOSSIVEL|NAO INSTALAR|NAO SERA INSTALADO|SEM POSSIBILIDADE)( |$)/.test(t);
-  const removal=/(^| )(RETIRAD[AO]|RETIRAR|REMOVER|REMOCAO|DESINSTALAR|DESINSTALACAO|DESCONECTAR|DESLIGAR|NORMALIZAR|DESMOBILIZAR|RECOLHER)( |$)/.test(t);
-  return {text:t,isGenerator:generator,isRemoval:generator&&removal,isInstallation:generator&&!negative&&!removal,isNegative:generator&&negative};
+
+    const obs = normalizeText(r.OBS_SOLIC || '');
+    const service = normalizeText(r.SERVICO_EXEC || '');
+
+    const text = obs + ' ' + service;
+
+    const generator =
+        /GERADOR|GERADORES|GMG|GRUPO GERADOR|GRUPOS GERADORES|MOTO GERADOR|MOTO GERADORES|SUBESTACAO MOVEL|ESTACAO MOVEL/
+        .test(text);
+
+    const installation =
+        /INSTALADO GERADOR|INSTALADOS GERADORES|COLOCADO UM GERADOR|COLOCADOS GERADORES|APLICACAO DO GERADOR|APLICAR GERADOR|USO DE GERADOR|UTILIZACAO DE GERADOR|ASSISTIDO POR GERADOR|SERA INSTALADO GERADOR|SERAO INSTALADOS GERADORES/
+        .test(text);
+
+    const removal =
+        /RETIRADA DE GERADOR|RETIRADA DOS GERADORES|RETIRAR GERADOR|RETIRAR GERADORES|REMOVER GERADOR|REMOVER GERADORES|REMOCAO DE GERADOR|REMOCAO DOS GERADORES|DESINSTALAR GERADOR|DESINSTALAR GERADORES|DESMOBILIZAR GERADOR|DESMOBILIZAR GERADORES|RECOLHER GERADOR|RECOLHER GERADORES/
+        .test(text);
+
+    const negative =
+        /SEM CONDICAO|SEM CONDICOES|NAO SENDO POSSIVEL|NAO E POSSIVEL|IMPOSSIVEL|NAO INSTALAR|NAO SERA INSTALADO|SEM POSSIBILIDADE/
+        .test(text);
+
+    return {
+        text,
+        isGenerator: generator,
+        isRemoval: generator && removal,
+        isInstallation: generator && installation && !removal && !negative,
+        isNegative: generator && negative
+    };
 }
 function type(r){let g=generatorInfo(r);if(g.isRemoval)return 'RETIRADA / NORMALIZAÇÃO DO GERADOR';if(g.isInstallation)return 'INSTALAÇÃO / APLICAÇÃO DO GERADOR';return 'SERVIÇO RELACIONADO A GERADOR'}
 async function makeImage(){if(!chosen)return;let allowed=['AUTORIZADO PELA OPERAÇÃO DO SISTEMA','AUTORIZADO PELA OPERAÇÃO'],data=rows.filter(r=>key(r._date)===key(chosen)&&allowed.map(normalizeText).includes(normalizeText(r.STATUS_PI))&&generatorInfo(r).isInstallation);currentData=data;let W=1200,itemH=180,H=330+Math.max(1,data.length)*itemH+145,c=$('canvas'),ctx=c.getContext('2d');c.width=W;c.height=H;ctx.fillStyle='#ff7300';ctx.fillRect(0,0,W,H);rr(ctx,34,24,W-68,H-164,24,'#fff');ctx.fillStyle='#f36c00';ctx.font='900 38px Arial';ctx.fillText('ATENÇÃO À APLICAÇÃO DE GERADORES!',88,88);ctx.fillStyle='#333';ctx.font='700 21px Arial';ctx.fillText('MANOBRAS PROGRAMADAS PARA '+br(chosen),88,128);ctx.fillStyle='#f36c00';ctx.font='700 18px Arial';ctx.fillText('COI, ATENÇÃO:',88,177);ctx.fillStyle='#333';ctx.font='18px Arial';wrap(ctx,'Verificar a aplicação ou retirada dos geradores antes da execução das respectivas manobras.',900).forEach((l,i)=>ctx.fillText(l,235,177+i*25));let y=230;if(!data.length){let available=rows.filter(r=>allowed.includes(normalizeText(r.STATUS_PI))&&generatorInfo(r).isInstallation).map(r=>r._date).filter(d=>d&&d>chosen).sort((a,b)=>a-b);let hint=available.length?' Próxima data disponível: '+br(available[0])+'.':'';rr(ctx,78,y,W-156,92,12,'#f5f5f5');ctx.fillStyle='#666';ctx.font='21px Arial';ctx.fillText('Não há PI autorizado com instalação de gerador em '+br(chosen)+'.'+hint,110,y+54)}else data.forEach((r,i)=>{rr(ctx,78,y,W-156,itemH-18,12,'#f5f5f5');ctx.fillStyle='#f36c00';ctx.fillRect(78,y,8,itemH-18);ctx.font='900 22px Arial';ctx.fillText((i+1)+'. PI '+r.NUMERO_PI,105,y+34);ctx.fillStyle='#333';ctx.font='700 17px Arial';ctx.fillText('Horário: '+pad(r._date.getHours())+':'+pad(r._date.getMinutes())+'  |  Manobra: '+(r.NUM_MANOB||'Não informada'),105,y+66);ctx.fillText(type(r),105,y+98);ctx.font='15px Arial';ctx.fillStyle='#555';wrap(ctx,r.OBS_SOLIC||r.SERVICO_EXEC,950).slice(0,2).forEach((l,j)=>ctx.fillText(l,105,y+128+j*21));y+=itemH});let im=new Image();await new Promise(ok=>{im.onload=ok;im.src=brand});ctx.drawImage(im,38,158,245,55,58,H-108,245,55);ctx.fillStyle='#111';ctx.font='700 16px Arial';ctx.textAlign='right';ctx.fillText('Informe operacional ao COI',W-55,H-72);ctx.textAlign='left';ready=true;$('msg').className='status ok';$('msg').textContent='Imagem criada com '+data.length+' PI(s) autorizado(s), na identidade visual laranja com a logo da empresa.'}
