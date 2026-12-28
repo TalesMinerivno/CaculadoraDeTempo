@@ -55,4 +55,185 @@ $('register').onclick=async()=>{if(!chosen){$('msg').className='status err';$('m
 $('exportCsv').onclick=()=>{if(!sendHistory.length){alert('Não há registros para exportar.');return}let q=v=>'"'+String(v??'').replace(/"/g,'""')+'"',lines=[['Registrado em','Data do informe','Destinatário','Canal','PIs','Quantidade','Status'].map(q).join(';')];sendHistory.forEach(h=>lines.push([h.registeredAt,h.reportDate,h.recipient,h.channel,h.pis.join(' | '),h.count,'Enviado'].map(q).join(';')));let blob=new Blob(['\ufeff'+lines.join('\r\n')],{type:'text/csv;charset=utf-8'}),a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='controle-envios-geradores-coi.csv';a.click();URL.revokeObjectURL(a.href)};
 $('clearHistory').onclick=()=>{if(sendHistory.length&&confirm('Apagar todo o histórico de envios deste navegador?')){sendHistory=[];persistHistory()}};
 renderHistory();
-</script></body></html>
+</script>
+<script>
+function reportRange(d) {
+    if (!d) return null;
+
+    const day = d.getDay();
+    if (day !== 0 && day !== 5 && day !== 6) return null;
+
+    const friday = new Date(d);
+    if (day === 6) friday.setDate(friday.getDate() - 1);
+    if (day === 0) friday.setDate(friday.getDate() - 2);
+
+    const sunday = new Date(friday);
+    sunday.setDate(friday.getDate() + 2);
+
+    return { start: friday, end: sunday };
+}
+
+function reportLabel(d) {
+    const range = reportRange(d);
+    if (!range) return br(d);
+    return br(range.start) + ' a ' + br(range.end);
+}
+
+makeImage = async function () {
+    if (!chosen) return;
+
+    const allowed = ['AUTORIZADO PELA OPERAÇÃO DO SISTEMA', 'AUTORIZADO PELA OPERAÇÃO'];
+    const allowedNormalized = allowed.map(normalizeText);
+    const range = reportRange(chosen);
+    const data = rows
+        .filter(r => {
+            if (!allowedNormalized.includes(normalizeText(r.STATUS_PI))) return false;
+            if (!generatorInfo(r).isInstallation) return false;
+
+            if (range) {
+                const dateKey = r._date.getFullYear() + '-' +
+                    pad(r._date.getMonth() + 1) + '-' +
+                    pad(r._date.getDate());
+                const startKey = key(range.start);
+                const endKey = key(range.end);
+                return dateKey >= startKey && dateKey <= endKey;
+            }
+
+            return key(r._date) === key(chosen);
+        })
+        .sort((a, b) => a._date - b._date);
+
+    currentData = data;
+
+    const W = 1200;
+    const itemH = 180;
+    const H = 330 + Math.max(1, data.length) * itemH + 145;
+    const c = $('canvas');
+    const ctx = c.getContext('2d');
+    c.width = W;
+    c.height = H;
+
+    ctx.fillStyle = '#ff7300';
+    ctx.fillRect(0, 0, W, H);
+    rr(ctx, 34, 24, W - 68, H - 164, 24, '#fff');
+
+    ctx.fillStyle = '#f36c00';
+    ctx.font = '900 38px Arial';
+    ctx.fillText('ATENÇÃO À APLICAÇÃO DE GERADORES!', 88, 88);
+
+    ctx.fillStyle = '#333';
+    ctx.font = '700 21px Arial';
+    ctx.fillText('MANOBRAS PROGRAMADAS PARA ' + reportLabel(chosen), 88, 128);
+
+    ctx.fillStyle = '#f36c00';
+    ctx.font = '700 18px Arial';
+    ctx.fillText('COI, ATENÇÃO:', 88, 177);
+
+    ctx.fillStyle = '#333';
+    ctx.font = '18px Arial';
+    wrap(ctx, 'Verificar a aplicação ou retirada dos geradores antes da execução das respectivas manobras.', 900)
+        .forEach((line, i) => ctx.fillText(line, 235, 177 + i * 25));
+
+    let y = 230;
+
+    if (!data.length) {
+        const comparisonDate = range ? range.end : chosen;
+        const available = rows
+            .filter(r => allowedNormalized.includes(normalizeText(r.STATUS_PI)) && generatorInfo(r).isInstallation)
+            .map(r => r._date)
+            .filter(d => d && d > comparisonDate)
+            .sort((a, b) => a - b);
+        const hint = available.length ? ' Próxima data disponível: ' + br(available[0]) + '.' : '';
+
+        rr(ctx, 78, y, W - 156, 92, 12, '#f5f5f5');
+        ctx.fillStyle = '#666';
+        ctx.font = '21px Arial';
+        ctx.fillText('Não há PI autorizado com instalação de gerador em ' + reportLabel(chosen) + '.' + hint, 110, y + 54);
+    } else {
+        data.forEach((r, i) => {
+            rr(ctx, 78, y, W - 156, itemH - 18, 12, '#f5f5f5');
+            ctx.fillStyle = '#f36c00';
+            ctx.fillRect(78, y, 8, itemH - 18);
+            ctx.font = '900 22px Arial';
+            ctx.fillText((i + 1) + '. PI ' + r.NUMERO_PI, 105, y + 34);
+            ctx.fillStyle = '#333';
+            ctx.font = '700 17px Arial';
+            ctx.fillText(
+                'Data: ' + br(r._date) +
+                '  |  Horário: ' + pad(r._date.getHours()) + ':' + pad(r._date.getMinutes()) +
+                '  |  Manobra: ' + (r.NUM_MANOB || 'Não informada'),
+                105,
+                y + 66
+            );
+            ctx.fillText(type(r), 105, y + 98);
+            ctx.font = '15px Arial';
+            ctx.fillStyle = '#555';
+            wrap(ctx, r.OBS_SOLIC || r.SERVICO_EXEC, 950)
+                .slice(0, 2)
+                .forEach((line, j) => ctx.fillText(line, 105, y + 128 + j * 21));
+            y += itemH;
+        });
+    }
+
+    const im = new Image();
+    await new Promise(resolve => {
+        im.onload = resolve;
+        im.src = brand;
+    });
+    ctx.drawImage(im, 58, H - 108, 245, 55);
+    ctx.fillStyle = '#111';
+    ctx.font = '700 16px Arial';
+    ctx.textAlign = 'right';
+    ctx.fillText('Informe operacional ao COI', W - 55, H - 72);
+    ctx.textAlign = 'left';
+
+    ready = true;
+    $('msg').className = 'status ok';
+    $('msg').textContent = 'Imagem criada com ' + data.length +
+        ' PI(s) autorizado(s), referente a ' + reportLabel(chosen) + '.';
+};
+
+$('generate').onclick = makeImage;
+$('download').onclick = async () => {
+    if (!ready) await makeImage();
+    const a = document.createElement('a');
+    const range = reportRange(chosen);
+    const rangeKey = range ? key(range.start) + '-a-' + key(range.end) : key(chosen);
+    a.download = 'informe-geradores-' + rangeKey + '.png';
+    a.href = $('canvas').toDataURL();
+    a.click();
+};
+$('register').onclick = async () => {
+    if (!chosen) {
+        $('msg').className = 'status err';
+        $('msg').textContent = 'Escolha a data do informe.';
+        return;
+    }
+    if (!ready) await makeImage();
+
+    const recipient = $('recipient').value.trim() || 'COI';
+    const pis = currentData.map(r => String(r.NUMERO_PI || '')).filter(Boolean);
+    const range = reportRange(chosen);
+    const reportKeyValue = range ? key(range.start) + '-a-' + key(range.end) : key(chosen);
+    const duplicate = sendHistory.some(h =>
+        h.reportKey === reportKeyValue && h.pis.join('|') === pis.join('|')
+    );
+
+    if (duplicate && !confirm('Já existe um envio registrado para este período e estes PIs. Deseja registrar novamente?')) return;
+
+    sendHistory.unshift({
+        id: Date.now(),
+        registeredAt: new Date().toLocaleString('pt-BR'),
+        reportDate: reportLabel(chosen),
+        reportKey: reportKeyValue,
+        recipient,
+        channel: $('channel').value,
+        pis,
+        count: pis.length
+    });
+    persistHistory();
+    $('msg').className = 'status ok';
+    $('msg').textContent = 'Envio registrado no controle local com ' + pis.length + ' PI(s).';
+};
+</script>
+</body></html>
